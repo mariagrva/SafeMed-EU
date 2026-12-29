@@ -1,4 +1,4 @@
-"""BioVigilance (EU / EMA / MedDRA Clinical & Pharmacovigilance Edition)."""
+"""SafeMed EU: EMA / MedDRA Pharmacovigilance, Pharmacist Precautions & Bulgaria/EU Shortages."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from biovigilance.eu_shortages import fetch_shortages_last_6_months, search_ema_
 CACHE_DIR = Path(__file__).resolve().parent / "data" / "cache"
 
 st.set_page_config(
-    page_title="BioVigilance EU • EMA / MedDRA Safety & Bulgaria Shortages",
+    page_title="SafeMed EU • EMA / MedDRA Safety & Bulgaria Shortages",
     page_icon="🛡️",
     layout="wide",
 )
@@ -31,18 +31,12 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-      .block-container { padding-top: 1.5rem; padding-bottom: 2.5rem; max-width: 1240px; }
-      .suite-pill {
-        display: inline-block; background: #CCFBF1; color: #0F766E;
-        font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
-        padding: 4px 10px; border-radius: 999px; margin-bottom: 8px;
-      }
+      .block-container { padding-top: 2.2rem; padding-bottom: 2.5rem; max-width: 1240px; }
       .purpose-box {
-        background: #F0FDFA; border-left: 4px solid #0D9488;
+        background: #F8FAFC; border: 1px solid #E2E8F0; border-left: 4px solid #0D9488;
         padding: 14px 18px; border-radius: 0 10px 10px 0;
-        margin: 10px 0 18px 0; color: #134E4A; font-size: 14.5px; line-height: 1.5;
+        margin: 0 0 18px 0; color: #334155; font-size: 14.5px; line-height: 1.6;
       }
-      .purpose-box strong { color: #0F172A; }
       .ema-card {
         background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;
         padding: 12px 16px; margin-bottom: 14px; font-size: 13.5px; color: #334155;
@@ -144,7 +138,7 @@ if "manual_query" not in st.session_state:
 
 # ── Sidebar Controls ─────────────────────────────────────────────────────────
 with st.sidebar:
-    st.markdown("### 🛡️ BioVigilance EU")
+    st.markdown("### 🛡️ SafeMed EU")
     st.caption("EMA / MedDRA Safety, Pharmacist Precautions & Bulgaria/EU Shortages")
     st.divider()
 
@@ -225,14 +219,13 @@ else:
     subtitle_note = f"Manual EU/MedDRA query: **{display_name}**"
 
 
-# ── Hero & Industry Purpose Banner ───────────────────────────────────────────
-st.markdown('<span class="suite-pill">EU PHARMACOVIGILANCE &amp; CLINICAL PHARMACY • EMA &amp; MEDDRA</span>', unsafe_allow_html=True)
+# ── Personal Intro Note ──────────────────────────────────────────────────────
 st.markdown(
     """
     <div class="purpose-box">
-      <strong>Why this matters in Pharmacy &amp; Pharma R&amp;D:</strong> Pharmacists and European Drug Safety teams need one fast view
-      combining <strong>EMA medicine authorisation status</strong>, <strong>EU/EEA MedDRA adverse reactions &amp; seriousness</strong>,
-      <strong>practical patient precautions &amp; preventive OTC/supplements</strong>, and <strong>recent Bulgaria/EU supply shortages (past 6 months)</strong>.
+      I built <strong>SafeMed EU</strong> from my pharmacovigilance and community pharmacy experience to put European medicine safety
+      information in one place. Search any medicine to check its <strong>EMA status</strong>, <strong>EU/EEA MedDRA side effects &amp; seriousness</strong>,
+      <strong>practical pharmacist precautions and preventive OTC/supplements</strong>, and <strong>recent Bulgaria/EU supply shortages</strong>.
     </div>
     """,
     unsafe_allow_html=True,
@@ -499,7 +492,7 @@ st.warning(
 st.markdown(
     """
     <div class="footer-bar">
-      <span><strong>BioVigilance EU</strong> • Built by Maria Grigorova (MPharm) • EMA Open Data, MedDRA ICSRs &amp; Clinical Pharmacy Counseling.</span>
+      <span><strong>SafeMed EU</strong> • Built by Maria Grigorova (MPharm) • EMA Open Data, MedDRA ICSRs &amp; Clinical Pharmacy Counseling.</span>
       <span><a href="https://github.com/mariagrva" target="_blank">GitHub Portfolio →</a></span>
     </div>
     """,

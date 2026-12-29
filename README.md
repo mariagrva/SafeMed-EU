@@ -1,4 +1,4 @@
-# BioVigilance EU — EMA / MedDRA Safety, Pharmacist Precautions & Bulgaria Shortages
+# SafeMed EU — EMA / MedDRA Safety, Pharmacist Precautions & Bulgaria Shortages
 
 An interactive Python pharmacovigilance and clinical pharmacy web app built around **European Medicines Agency (EMA)** open data, **MedDRA-coded EU/EEA adverse drug reactions**, **evidence-based pharmacist counseling**, and **past-6-month Bulgaria/EU supply shortages**.
 
