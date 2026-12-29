@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -61,6 +62,29 @@ st.markdown(
         font-size: 13px; color: #64748B; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px;
       }
       .footer-bar a { color: #0D9488; text-decoration: none; font-weight: 600; }
+      .counsel-card {
+        background: #FFFFFF; border: 1px solid #E2E8F0; border-left: 4px solid #0D9488;
+        border-radius: 10px; padding: 16px 20px; margin-bottom: 14px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      }
+      .counsel-title {
+        font-size: 16px; font-weight: 700; color: #0F172A; margin-bottom: 10px;
+      }
+      .counsel-grid {
+        display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 10px;
+      }
+      @media (max-width: 780px) { .counsel-grid { grid-template-columns: 1fr; } }
+      .counsel-label {
+        font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.04em; color: #0F766E; margin-bottom: 4px;
+      }
+      .counsel-text {
+        font-size: 14px; line-height: 1.55; color: #334155;
+      }
+      .redflag-bar {
+        background: #FEF2F2; border: 1px solid #FECACA; border-radius: 8px;
+        padding: 8px 12px; font-size: 13.5px; color: #991B1B; line-height: 1.45;
+      }
     </style>
     """,
     unsafe_allow_html=True,
@@ -412,16 +436,36 @@ observed_pts = [r.meddra_pt for r in adr_summary.reactions]
 guidance_rows = get_pharmacist_guidance(search_term, observed_pts, is_topical=is_topical)
 guidance_df = pd.DataFrame(guidance_rows)
 
-st.dataframe(
-    guidance_df,
-    width="stretch",
-    hide_index=True,
-    column_config={
-        "Side Effect / Risk": st.column_config.TextColumn(width="medium"),
-        "Pharmacist Precaution & Counseling": st.column_config.TextColumn(width="large"),
-        "Preventive / Supportive OTC & Supplements": st.column_config.TextColumn(width="large"),
-        "Red Flag (Refer to Doctor)": st.column_config.TextColumn(width="medium"),
-    },
+for item in guidance_rows:
+    title_txt = html.escape(item["Side Effect / Risk"])
+    prec_txt = html.escape(item["Pharmacist Precaution & Counseling"])
+    otc_txt = html.escape(item["Preventive / Supportive OTC & Supplements"])
+    flag_txt = html.escape(item["Red Flag (Refer to Doctor)"])
+    st.markdown(
+        f"""
+        <div class="counsel-card">
+          <div class="counsel-title">{title_txt}</div>
+          <div class="counsel-grid">
+            <div>
+              <div class="counsel-label">🩺 Pharmacist Precaution &amp; Counseling</div>
+              <div class="counsel-text">{prec_txt}</div>
+            </div>
+            <div>
+              <div class="counsel-label">💊 Preventive / Supportive OTC &amp; Supplements</div>
+              <div class="counsel-text">{otc_txt}</div>
+            </div>
+          </div>
+          <div class="redflag-bar"><strong>🚨 When to Refer to a Doctor:</strong> {flag_txt}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+st.download_button(
+    "⬇️ Download Pharmacist Counseling Sheet (CSV)",
+    data=guidance_df.to_csv(index=False).encode("utf-8"),
+    file_name=f"{search_term.lower()}_pharmacist_counseling.csv",
+    mime="text/csv",
 )
 
 

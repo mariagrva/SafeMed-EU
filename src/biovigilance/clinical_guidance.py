@@ -193,6 +193,56 @@ DRUG_SPECIFIC_GUIDANCE: Dict[str, List[Dict[str, str]]] = {
             "Red Flag (Refer to Doctor)": "Hives, facial/throat swelling, wheezing, or blistering mucosal rash (stop immediately & seek emergency care).",
         },
     ],
+    "PARACETAMOL": [
+        {
+            "Side Effect / Risk": "Hepatotoxicity / Accidental Overdose (Critical)",
+            "Pharmacist Precaution & Counseling": (
+                "Strictly verify total daily dose does not exceed 4 g/day in healthy adults (≤2–3 g/day in low body weight <50 kg, "
+                "chronic alcohol use, malnutrition, or liver disease). Actively screen OTC cold/flu sachets (e.g., Theraflu, Coldrex, Fervex) "
+                "for hidden duplicate paracetamol."
+            ),
+            "Preventive / Supportive OTC & Supplements": (
+                "Use a single-ingredient paracetamol product instead of multi-ingredient cold powders; keep a written dosing schedule "
+                "(minimum 4–6 hours between doses). Avoid alcohol during therapy."
+            ),
+            "Red Flag (Refer to Doctor)": "Suspected overdose (even if feeling well initially — urgent ER for N-acetylcysteine), yellowing of eyes/skin, dark urine, or right upper-abdominal pain.",
+        },
+        {
+            "Side Effect / Risk": "Severe Skin Reactions (Rare — SJS / TEN / AGEP)",
+            "Pharmacist Precaution & Counseling": (
+                "EMA/PRAC warns of rare but serious cutaneous reactions even after prior uneventful use; counsel patients to stop "
+                "paracetamol immediately at the first sign of a new rash or mucosal blisters."
+            ),
+            "Preventive / Supportive OTC & Supplements": (
+                "Do not attempt to mask a drug-induced blistering rash with OTC creams; switch to an alternative analgesic only under medical advice."
+            ),
+            "Red Flag (Refer to Doctor)": "Spreading red rash, skin peeling, mouth/eye sores, or fever (immediate emergency care).",
+        },
+        {
+            "Side Effect / Risk": "Hidden Sodium Load in Effervescent Formulations",
+            "Pharmacist Precaution & Counseling": (
+                "Effervescent paracetamol tablets can contain ~350–500 mg sodium per tablet; recommend standard film-coated tablets "
+                "for patients with hypertension, heart failure, or renal impairment."
+            ),
+            "Preventive / Supportive OTC & Supplements": (
+                "Choose standard low-sodium tablets/caplets over effervescent tablets for hypertensive or cardiac patients."
+            ),
+            "Red Flag (Refer to Doctor)": "Worsening ankle swelling, shortness of breath, or blood pressure spikes.",
+        },
+    ],
+    "ACETAMINOPHEN": [
+        {
+            "Side Effect / Risk": "Hepatotoxicity / Accidental Overdose (Critical)",
+            "Pharmacist Precaution & Counseling": (
+                "Strictly verify total daily dose does not exceed 4 g/day in healthy adults (≤2–3 g/day in low body weight <50 kg, "
+                "chronic alcohol use, or liver disease). Screen OTC cold/flu remedies for duplicate acetaminophen/paracetamol."
+            ),
+            "Preventive / Supportive OTC & Supplements": (
+                "Prefer single-ingredient tablets over combination cold powders; space doses by at least 4–6 hours and avoid alcohol."
+            ),
+            "Red Flag (Refer to Doctor)": "Suspected overdose (urgent ER for N-acetylcysteine), jaundice, dark urine, or right upper-abdominal pain.",
+        },
+    ],
     "IBUPROFEN": [
         {
             "Side Effect / Risk": "Gastric Irritation, Dyspepsia & GI Bleed",
@@ -313,12 +363,21 @@ MEDDRA_COUNSELING_MAP: List[tuple[tuple[str, ...], Dict[str, str]]] = [
         },
     ),
     (
-        ("cardiac", "ejection fraction", "cardiotoxicity", "dyspnoea"),
+        ("ejection fraction", "cardiotoxicity", "cardiac failure"),
         {
-            "Side Effect / Risk": "Cardiopulmonary Monitoring (Dyspnoea / LVEF)",
+            "Side Effect / Risk": "Cardiac Function Monitoring (LVEF / Fluid Retention)",
             "Pharmacist Precaution & Counseling": "Ensure scheduled echocardiography/LVEF checks are maintained; counsel patients to report new shortness of breath, orthopnoea, or rapid ankle swelling early.",
             "Preventive / Supportive OTC & Supplements": "Avoid high-sodium OTC effervescent tablets and OTC NSAIDs (fluid retention risk).",
             "Red Flag (Refer to Doctor)": "New/worsening shortness of breath, chest pain, or rapid ankle/leg swelling (urgent cardiology/oncology contact).",
+        },
+    ),
+    (
+        ("dyspnoea", "pneumonitis", "bronchospasm"),
+        {
+            "Side Effect / Risk": "Shortness of Breath (Dyspnoea) / Respiratory Symptoms",
+            "Pharmacist Precaution & Counseling": "Assess whether dyspnoea started acutely after dosing (possible hypersensitivity/bronchospasm) or gradually (pulmonary toxicity or underlying condition).",
+            "Preventive / Supportive OTC & Supplements": "Verify inhaler technique if patient has asthma/COPD; avoid OTC sedatives that depress respiration.",
+            "Red Flag (Refer to Doctor)": "Sudden breathing difficulty, wheezing, chest tightness, or blue lips (immediate emergency care).",
         },
     ),
 ]
