@@ -1,9 +1,9 @@
-"""BioVigilance: Clean Biotech Edition — Biologics & GLP-1 Pharmacovigilance Explorer."""
+"""BioVigilance (EU / EMA / MedDRA Clinical & Pharmacovigilance Edition)."""
 
 from __future__ import annotations
 
-import json
 import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -14,19 +14,23 @@ SRC_DIR = Path(__file__).resolve().parent / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from biovigilance.case_intake import DEMO_VIGNETTES, extract_icsr_draft
-from biovigilance.catalog import MONITORED_DRUGS, MonitoredDrug
-from biovigilance.openfda_client import DrugSafetyProfile, fetch_drug_safety_profile
+from biovigilance.clinical_guidance import EXAMPLE_MEDICINES, get_pharmacist_guidance
+from biovigilance.eu_adr_client import EUADRSummary, fetch_eu_adr_summary, parse_eudravigilance_csv
+from biovigilance.eu_shortages import fetch_shortages_last_6_months, search_ema_medicines
 
 CACHE_DIR = Path(__file__).resolve().parent / "data" / "cache"
 
-st.set_page_config(page_title="BioVigilance • Pharmacovigilance Explorer", page_icon="🛡️", layout="wide")
+st.set_page_config(
+    page_title="BioVigilance EU • EMA / MedDRA Safety & Bulgaria Shortages",
+    page_icon="🛡️",
+    layout="wide",
+)
 
-# ── Cohesive Biotech Portfolio Theme CSS ─────────────────────────────────────
+# ── Clean Biotech / Clinical Pharmacy Theme CSS ──────────────────────────────
 st.markdown(
     """
     <style>
-      .block-container { padding-top: 1.6rem; padding-bottom: 2.5rem; max-width: 1220px; }
+      .block-container { padding-top: 1.5rem; padding-bottom: 2.5rem; max-width: 1240px; }
       .suite-pill {
         display: inline-block; background: #CCFBF1; color: #0F766E;
         font-size: 11px; font-weight: 700; letter-spacing: 0.06em;
@@ -38,6 +42,10 @@ st.markdown(
         margin: 10px 0 18px 0; color: #134E4A; font-size: 14.5px; line-height: 1.5;
       }
       .purpose-box strong { color: #0F172A; }
+      .ema-card {
+        background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 10px;
+        padding: 12px 16px; margin-bottom: 14px; font-size: 13.5px; color: #334155;
+      }
       [data-testid="stMetric"] {
         background: #F8FAFC; border: 1px solid #E2E8F0;
         padding: 14px 16px; border-radius: 12px;
@@ -59,239 +67,395 @@ st.markdown(
 )
 
 
-@st.cache_data(show_spinner="Fetching live FDA FAERS safety data...")
-def load_profile(inn: str, expected: tuple[str, ...]) -> DrugSafetyProfile:
-    return fetch_drug_safety_profile(
-        drug_inn=inn,
+@st.cache_data(show_spinner="Checking official EMA European Medicines catalogue...")
+def cached_ema_meds(query: str, prefer_atc: str | None):
+    return search_ema_medicines(query, cache_dir=CACHE_DIR, prefer_atc_prefix=prefer_atc)
+
+
+@st.cache_data(show_spinner="Fetching EU/EEA MedDRA adverse event & seriousness data...")
+def cached_eu_adrs(
+    label: str,
+    search_term: str,
+    aliases: tuple[str, ...],
+    route_filter: str | None,
+    top_n: int,
+    hide_admin: bool,
+) -> EUADRSummary:
+    return fetch_eu_adr_summary(
+        medicine_label=label,
+        search_term=search_term,
+        brand_aliases=list(aliases) if aliases else None,
+        route_filter=route_filter,
         cache_dir=CACHE_DIR,
-        top_n_reactions=10,
-        expected_label_signals=list(expected),
+        top_n=top_n,
+        exclude_admin_terms=hide_admin,
     )
 
 
-def _badge(tier: str) -> str:
-    if "Strong" in tier:
-        return "🔴 Strong Signal"
-    if "Confirmed" in tier:
-        return "🟠 Confirmed Signal"
-    if "Elevated" in tier:
-        return "🔵 Elevated"
-    return "⚪ Background"
+@st.cache_data(show_spinner="Checking EMA / Bulgaria shortages from the past 6 months...")
+def cached_shortages(
+    query: str,
+    inn: str | None,
+    aliases: tuple[str, ...],
+    include_hist: bool,
+) -> pd.DataFrame:
+    return fetch_shortages_last_6_months(
+        query=query,
+        inn=inn,
+        brand_aliases=list(aliases) if aliases else None,
+        cache_dir=CACHE_DIR,
+        months=6,
+        include_historical=include_hist,
+    )
 
 
-if "selected_pv_drug" not in st.session_state:
-    st.session_state.selected_pv_drug = "Trastuzumab (Herceptin)"
+# ── Session State for Quick Examples vs Manual Search ────────────────────────
+if "active_mode" not in st.session_state:
+    st.session_state.active_mode = "example"
+if "active_example" not in st.session_state:
+    st.session_state.active_example = "Semaglutide (Ozempic / Wegovy / Rybelsus)"
+if "manual_query" not in st.session_state:
+    st.session_state.manual_query = ""
 
 
-# ── Sidebar ──────────────────────────────────────────────────────────────────
+# ── Sidebar Controls ─────────────────────────────────────────────────────────
 with st.sidebar:
-    st.markdown("### 🛡️ BioVigilance")
-    st.caption("Biologics & GLP-1 Pharmacovigilance Explorer")
+    st.markdown("### 🛡️ BioVigilance EU")
+    st.caption("EMA / MedDRA Safety, Pharmacist Precautions & Bulgaria/EU Shortages")
     st.divider()
 
-    mode = st.radio("Drug Source", ["Biologics & GLP-1 Panel", "Search Any Drug"])
-    spec: MonitoredDrug | None = None
-    if mode == "Biologics & GLP-1 Panel":
-        keys = list(MONITORED_DRUGS.keys())
-        idx = keys.index(st.session_state.selected_pv_drug) if st.session_state.selected_pv_drug in keys else 0
-        chosen = st.selectbox("Select Drug", keys, index=idx)
-        st.session_state.selected_pv_drug = chosen
-        spec = MONITORED_DRUGS[chosen]
-        drug_inn = spec.inn
-    else:
-        drug_inn = st.text_input("Generic Name (INN)", value="SEMAGLUTIDE").strip().upper()
+    st.markdown("**Search Any Medicine (INN or EU Brand)**")
+    typed_med = st.text_input(
+        "Medicine name",
+        value=st.session_state.manual_query,
+        placeholder="e.g. amoxicillin, metformin, ibuprofen, trastuzumab...",
+        label_visibility="collapsed",
+    )
+    route_choice = st.selectbox(
+        "Dosage Route Filter (optional)",
+        ["All routes", "Topical (cream / ointment)", "Oral", "Subcutaneous / Injection"],
+        index=0,
+    )
+    if st.button("🔎 Search Medicine", type="primary", width="stretch"):
+        if typed_med.strip():
+            st.session_state.manual_query = typed_med.strip()
+            st.session_state.active_mode = "manual"
+            st.rerun()
 
     st.divider()
-    st.caption("Live public FDA FAERS data • No patient personal data stored.")
-    st.caption("Part of the **Biologics R&D Python Portfolio** by Maria Grigorova (MPharm).")
+    st.markdown("**Quick Example Medicines**")
+    for ex_key in EXAMPLE_MEDICINES:
+        short_label = "💉 Semaglutide (Ozempic)" if "Semaglutide" in ex_key else "🧴 Tacrolimus Cream (Protopic)"
+        if st.button(short_label, width="stretch"):
+            st.session_state.active_mode = "example"
+            st.session_state.active_example = ex_key
+            st.session_state.manual_query = ""
+            st.rerun()
+
+    st.divider()
+    top_n = st.slider("Top MedDRA ADRs to display", 8, 20, 12, step=2)
+    hide_admin = st.checkbox("Hide non-clinical admin terms (e.g. Off-label use)", value=True)
+    include_hist_shortages = st.checkbox("Include historical EMA shortages (>6 months)", value=False)
+
+    st.divider()
+    with st.expander("Optional: Upload EudraVigilance or BDA/SESPA CSV"):
+        ev_csv = st.file_uploader("EudraVigilance Line Listing (.csv from adrreports.eu)", type=["csv"])
+        bg_csv = st.file_uploader("Bulgaria BDA / SESPA Shortages (.csv)", type=["csv"])
+
+    st.caption("Part of the **Biologics & Clinical Pharmacy Portfolio** by Maria Grigorova (MPharm).")
+
+
+# ── Resolve Active Medicine Selection ────────────────────────────────────────
+is_topical = False
+route_api: str | None = None
+prefer_atc: str | None = None
+brand_aliases: list[str] = []
+
+if st.session_state.active_mode == "example":
+    ex = EXAMPLE_MEDICINES[st.session_state.active_example]
+    display_name = ex.display_name
+    search_term = ex.search_term
+    inn_name = ex.inn
+    brand_aliases = ex.brand_aliases
+    route_api = ex.route_filter
+    prefer_atc = ex.prefer_atc_prefix
+    is_topical = (ex.route_filter == "TOPICAL")
+    subtitle_note = ex.dosage_form_note
+else:
+    raw_q = st.session_state.manual_query.strip()
+    display_name = raw_q.title()
+    search_term = raw_q
+    inn_name = raw_q.lower()
+    if "cream" in inn_name or "ointment" in inn_name or "topical" in inn_name or route_choice.startswith("Topical"):
+        is_topical = True
+        route_api = "TOPICAL"
+        search_term = raw_q.lower().replace("cream", "").replace("ointment", "").replace("topical", "").strip()
+        inn_name = search_term
+        if "tacrolimus" in inn_name:
+            brand_aliases = ["PROTOPIC"]
+            prefer_atc = "D11AH"
+    elif route_choice == "Oral":
+        route_api = "ORAL"
+    elif route_choice.startswith("Subcutaneous"):
+        route_api = "SUBCUTANEOUS"
+    subtitle_note = f"Manual EU/MedDRA query: **{display_name}**"
 
 
 # ── Hero & Industry Purpose Banner ───────────────────────────────────────────
-st.markdown('<span class="suite-pill">PHARMACOVIGILANCE &amp; DRUG SAFETY • APP 3 OF 3</span>', unsafe_allow_html=True)
+st.markdown('<span class="suite-pill">EU PHARMACOVIGILANCE &amp; CLINICAL PHARMACY • EMA &amp; MEDDRA</span>', unsafe_allow_html=True)
 st.markdown(
     """
     <div class="purpose-box">
-      <strong>Why this matters in Pharma R&amp;D:</strong> Once a biologic or GLP-1 therapy reaches patients, Drug Safety teams monitor
-      millions of spontaneous reports to detect <strong>disproportionate safety signals (ROR)</strong>, track supply shortages, and ensure incoming
-      adverse-event narratives meet <strong>ICH E2B, EU GVP biologic batch traceability, and GDPR privacy</strong> rules.
+      <strong>Why this matters in Pharmacy &amp; Pharma R&amp;D:</strong> Pharmacists and European Drug Safety teams need one fast view
+      combining <strong>EMA medicine authorisation status</strong>, <strong>EU/EEA MedDRA adverse reactions &amp; seriousness</strong>,
+      <strong>practical patient precautions &amp; preventive OTC/supplements</strong>, and <strong>recent Bulgaria/EU supply shortages (past 6 months)</strong>.
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-# 1-Click Quick Drug Cases
-if mode == "Biologics & GLP-1 Panel":
-    b1, b2, b3, _ = st.columns([1.3, 1.3, 1.3, 1.8])
-    if b1.button("Try: Herceptin (Cardiac)", width="stretch"):
-        st.session_state.selected_pv_drug = "Trastuzumab (Herceptin)"
-        st.rerun()
-    if b2.button("Try: Ozempic (GLP-1)", width="stretch"):
-        st.session_state.selected_pv_drug = "Semaglutide (Ozempic / Wegovy)"
-        st.rerun()
-    if b3.button("Try: Keytruda (irAEs)", width="stretch"):
-        st.session_state.selected_pv_drug = "Pembrolizumab (Keytruda)"
-        st.rerun()
 
+# ── Live EMA Medicines Catalogue Lookup ──────────────────────────────────────
+ema_matches = cached_ema_meds(search_term, prefer_atc)
+if ema_matches:
+    # Add EMA EU brand names to aliases when doing manual search
+    if st.session_state.active_mode == "manual" and not brand_aliases:
+        brand_aliases = [m.medicine_name for m in ema_matches[:4] if m.medicine_name]
+        if ema_matches[0].inn:
+            inn_name = ema_matches[0].inn.split(";")[0].strip()
 
-# ── Load Data ────────────────────────────────────────────────────────────────
-if not drug_inn:
-    st.info("Enter a drug generic name in the sidebar.")
-    st.stop()
+st.title(f"{display_name} — EU Safety, Precautions & Shortages")
+st.caption(subtitle_note)
 
-try:
-    profile = load_profile(drug_inn, tuple(spec.expected_label_signals) if spec else ())
-except Exception as exc:
-    st.error(f"Could not fetch openFDA data for `{drug_inn}`: {exc}")
-    st.stop()
-
-
-# ── Header & 4 Crisp KPI Cards ───────────────────────────────────────────────
-if spec:
-    st.title(f"{spec.key} — Safety Surveillance")
-    st.caption(f"**Class:** {spec.drug_class}  •  **Target:** {spec.target}  •  **ATC:** `{spec.atc_code}`  •  **Originator:** {spec.originator}")
-    st.info(spec.clinical_pv_context)
+if ema_matches:
+    top_ema = ema_matches[0]
+    other_brands = ", ".join(dict.fromkeys(m.medicine_name for m in ema_matches[:5]))
+    ema_link_html = (
+        f' • <a href="{top_ema.ema_url}" target="_blank" style="color:#0D9488;font-weight:600;">Official EMA EPAR →</a>'
+        if top_ema.ema_url
+        else ""
+    )
+    st.markdown(
+        f"""
+        <div class="ema-card">
+          <strong>EMA European Medicines Register Match:</strong> {other_brands} &nbsp;|&nbsp;
+          <strong>INN:</strong> {top_ema.inn} &nbsp;|&nbsp;
+          <strong>ATC:</strong> <code>{top_ema.atc_code}</code> &nbsp;|&nbsp;
+          <strong>EU Status:</strong> {top_ema.status} &nbsp;|&nbsp;
+          <strong>Group:</strong> {top_ema.pharmacotherapeutic_group}{ema_link_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 else:
-    st.title(f"{profile.drug_query.title()} — Live FDA Safety Overview")
-
-strong_cnt = sum(1 for s in profile.signals if s.ema_ror_signal and s.evans_prr_signal)
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Total FDA Reports", f"{profile.total_drug_reports:,}")
-c2.metric("Serious Cases", f"{profile.serious_pct:.1f}%")
-c3.metric("Strong Signals (ROR > 2×)", f"{strong_cnt} of {len(profile.signals)}")
-c4.metric("FDA Drug Shortages", len(profile.shortage_records))
+    st.caption(
+        "No centrally authorised EMA record matched (many common generics like ibuprofen or amoxicillin are authorised nationally via BDA / national agencies)."
+    )
 
 
-# ── Section 1: Clean Safety Signals Table ────────────────────────────────────
+# ── Fetch MedDRA ADRs & Seriousness (or parse uploaded EudraVigilance CSV) ───
+adr_summary: EUADRSummary | None = None
+if ev_csv is not None:
+    try:
+        ev_df = pd.read_csv(ev_csv)
+        adr_summary = parse_eudravigilance_csv(ev_df, display_name)
+    except Exception as exc:
+        st.error(f"Could not parse uploaded EudraVigilance CSV: {exc}")
+        st.stop()
+else:
+    try:
+        adr_summary = cached_eu_adrs(
+            display_name,
+            search_term,
+            tuple(brand_aliases),
+            route_api,
+            top_n,
+            hide_admin,
+        )
+    except Exception as exc:
+        st.error(str(exc))
+        st.stop()
+
+
+# ── Fetch Shortages (Past 6 Months: Bulgaria Upload + Live EMA EU) ───────────
+bg_df_in = None
+if bg_csv is not None:
+    try:
+        bg_df_in = pd.read_csv(bg_csv)
+    except Exception as exc:
+        st.warning(f"Could not read uploaded Bulgaria BDA/SESPA CSV: {exc}")
+
+if bg_df_in is not None:
+    shortages_df = fetch_shortages_last_6_months(
+        query=search_term,
+        inn=inn_name,
+        brand_aliases=brand_aliases,
+        cache_dir=CACHE_DIR,
+        bg_uploaded_df=bg_df_in,
+        months=6,
+        include_historical=include_hist_shortages,
+    )
+else:
+    shortages_df = cached_shortages(search_term, inn_name, tuple(brand_aliases), include_hist_shortages)
+
+
+# ── Top 4 KPI Cards ──────────────────────────────────────────────────────────
+top_rx_name = adr_summary.reactions[0].meddra_pt if adr_summary.reactions else "—"
+k1, k2, k3, k4 = st.columns(4)
+k1.metric("EU/EEA Reports", f"{adr_summary.total_reports:,}")
+k2.metric("Serious Cases", f"{adr_summary.serious_pct:.1f}%", delta=f"{adr_summary.serious_reports:,} serious", delta_color="off")
+k3.metric("Top MedDRA Reaction", top_rx_name)
+k4.metric("Shortages (Past 6 Mo)", len(shortages_df))
+
+
+# ── SECTION 1: MedDRA Adverse Drug Reactions Table ───────────────────────────
 st.divider()
-st.markdown('<div class="section-tag">Step 1 • Disproportionality Screening</div>', unsafe_allow_html=True)
-st.subheader("Top Safety Signals (Live FDA FAERS)")
+st.markdown('<div class="section-tag">Section 1 • MedDRA Adverse Drug Reactions (EU / EEA)</div>', unsafe_allow_html=True)
+st.subheader("Reported Side Effects & Per-Reaction Seriousness")
 st.caption(
-    "**How to read ROR (Reporting Odds Ratio):** Compares how often a side effect is reported for this drug versus all other drugs "
-    "in FDA FAERS (`1×` = background average, `> 2×` = disproportionately reported signal)."
+    f"**Data Scope:** {adr_summary.region_scope}. "
+    "Note: EMA's EudraVigilance portal (`adrreports.eu`) does not expose a public REST API; live counts come from EU/EEA-country "
+    "MedDRA-coded ICSR reports, and you can also upload an official `adrreports.eu` CSV export in the sidebar."
 )
 
-rows = [
+adr_rows = [
     {
-        "Adverse Reaction": s.reaction_pt.title(),
-        "Signal": _badge(s.signal_tier),
-        "Reports": s.a_drug_event,
-        "% of Drug Cases": s.pct_of_drug_reports,
-        "Relative Odds (ROR)": s.ror,
-        "On Drug Label?": "✅ Known" if s.known_label_match else "🔍 Review",
+        "Adverse Reaction (MedDRA PT)": r.meddra_pt,
+        "MedDRA Body System (SOC)": r.meddra_soc,
+        "EU Reports": r.total_reports,
+        "% of Cases": r.pct_of_cases,
+        "Serious Reports": r.serious_reports,
+        "Serious %": r.serious_pct,
     }
-    for s in profile.signals
+    for r in adr_summary.reactions
 ]
-sig_df = pd.DataFrame(rows)
-max_pct = max([s.pct_of_drug_reports for s in profile.signals], default=10.0)
+adr_df = pd.DataFrame(adr_rows)
 
+max_pct = max([r.pct_of_cases for r in adr_summary.reactions], default=10.0)
 st.dataframe(
-    sig_df,
+    adr_df,
     width="stretch",
     hide_index=True,
     column_config={
-        "Reports": st.column_config.NumberColumn(format="%d"),
-        "% of Drug Cases": st.column_config.ProgressColumn(format="%.2f%%", min_value=0.0, max_value=max(max_pct, 1.0)),
-        "Relative Odds (ROR)": st.column_config.NumberColumn(format="%.2f×"),
+        "EU Reports": st.column_config.NumberColumn(format="%d"),
+        "% of Cases": st.column_config.ProgressColumn(format="%.1f%%", min_value=0.0, max_value=max(max_pct, 1.0)),
+        "Serious Reports": st.column_config.NumberColumn(format="%d"),
+        "Serious %": st.column_config.ProgressColumn(format="%.0f%%", min_value=0.0, max_value=100.0),
     },
 )
 st.download_button(
-    "⬇️ Download Safety Signals (CSV)",
-    data=sig_df.to_csv(index=False).encode("utf-8"),
-    file_name=f"{profile.drug_query.lower()}_safety_signals.csv",
+    "⬇️ Download MedDRA ADR Table (CSV)",
+    data=adr_df.to_csv(index=False).encode("utf-8"),
+    file_name=f"{search_term.lower()}_eu_meddra_adrs.csv",
     mime="text/csv",
 )
 
 
-# ── Section 2: Yearly Trend & Serious Outcomes ───────────────────────────────
+# ── SECTION 2: Seriousness Breakdown Table & Reporting Countries ─────────────
 st.divider()
-st.markdown('<div class="section-tag">Step 2 • Trends &amp; Supply Context</div>', unsafe_allow_html=True)
-st.subheader("Annual Reporting Trend & Serious Case Outcomes")
-col_a, col_b = st.columns(2, gap="large")
+st.markdown('<div class="section-tag">Section 2 • ICH E2B / EMA Seriousness Profile</div>', unsafe_allow_html=True)
+st.subheader("Seriousness Breakdown & Top Reporting EU Countries")
 
-with col_a:
-    fig_yr = go.Figure(
-        go.Bar(x=list(profile.yearly_counts.keys()), y=list(profile.yearly_counts.values()), marker_color="#0D9488")
+col_s1, col_s2 = st.columns([1.2, 1.0], gap="large")
+with col_s1:
+    ser_rows = [
+        {
+            "Seriousness Category": cat,
+            "Reports": cnt,
+            "% of Total Cases": round((cnt / adr_summary.total_reports) * 100.0, 1) if adr_summary.total_reports else 0.0,
+        }
+        for cat, cnt in adr_summary.seriousness_breakdown.items()
+    ]
+    ser_df = pd.DataFrame(ser_rows).sort_values("Reports", ascending=False)
+    st.dataframe(
+        ser_df,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Reports": st.column_config.NumberColumn(format="%d"),
+            "% of Total Cases": st.column_config.ProgressColumn(format="%.1f%%", min_value=0.0, max_value=100.0),
+        },
     )
-    fig_yr.update_layout(
-        template="plotly_white",
-        title="FAERS Reports per Year",
-        height=310,
-        margin=dict(l=30, r=15, t=42, b=30),
-    )
-    st.plotly_chart(fig_yr, width="stretch")
+    st.caption("A single serious case may meet more than one ICH E2B seriousness criterion (e.g., hospitalization + life-threatening).")
 
-with col_b:
-    out_df = pd.DataFrame(
-        {"Outcome": list(profile.outcome_counts.keys()), "Reports": list(profile.outcome_counts.values())}
-    ).sort_values("Reports")
-    fig_out = go.Figure(go.Bar(x=out_df["Reports"], y=out_df["Outcome"], orientation="h", marker_color="#E11D48"))
-    fig_out.update_layout(
-        template="plotly_white",
-        title="ICH E2B Seriousness Outcomes",
-        height=310,
-        margin=dict(l=20, r=15, t=42, b=30),
-    )
-    st.plotly_chart(fig_out, width="stretch")
-
-if profile.shortage_records:
-    st.subheader(f"Live FDA Drug Shortages — {profile.drug_query.title()}")
-    st.dataframe(pd.DataFrame(profile.shortage_records), width="stretch", hide_index=True)
+with col_s2:
+    if adr_summary.country_counts:
+        top_c = dict(list(adr_summary.country_counts.items())[:8])
+        c_df = pd.DataFrame({"Country": list(top_c.keys()), "Reports": list(top_c.values())}).sort_values("Reports")
+        fig_c = go.Figure(go.Bar(x=c_df["Reports"], y=c_df["Country"], orientation="h", marker_color="#0D9488"))
+        fig_c.update_layout(
+            template="plotly_white",
+            title="Top Reporting EU/EEA Countries",
+            height=300,
+            margin=dict(l=15, r=15, t=38, b=25),
+            xaxis_title="Reports",
+        )
+        st.plotly_chart(fig_c, width="stretch")
+    elif adr_summary.yearly_counts:
+        fig_y = go.Figure(
+            go.Bar(x=list(adr_summary.yearly_counts.keys()), y=list(adr_summary.yearly_counts.values()), marker_color="#0D9488")
+        )
+        fig_y.update_layout(template="plotly_white", title="Annual Reports", height=300, margin=dict(l=20, r=15, t=38, b=25))
+        st.plotly_chart(fig_y, width="stretch")
 
 
-# ── Section 3: Simple ADR Case-Intake Helper ─────────────────────────────────
+# ── SECTION 3: Pharmacist Precautions & Preventive Supplements / Adjuncts ────
 st.divider()
-st.markdown('<div class="section-tag">Step 3 • Compliant Case Processing</div>', unsafe_allow_html=True)
-with st.expander("📝 ADR Case-Intake Helper (Turn an Anonymized Clinical Note into a Draft ICH E2B Report)"):
-    vignette = st.selectbox("Choose a synthetic example:", ["Custom Note"] + list(DEMO_VIGNETTES.keys()), index=1)
-    note = st.text_area(
-        "Anonymized clinical note (never enter patient names, phone numbers, or IDs):",
-        value=DEMO_VIGNETTES.get(vignette, ""),
-        height=110,
+st.markdown('<div class="section-tag">Section 3 • Clinical Pharmacy Action Plan</div>', unsafe_allow_html=True)
+st.subheader(f"Pharmacist Precautions & Preventive Supplements / Supportive Care — {display_name}")
+st.caption(
+    "Practical patient counseling points and OTC/supplement options to reduce or prevent the reported side effects above "
+    "(aligned with EMA SmPC principles — always verify patient allergies, renal/hepatic function, and co-medications)."
+)
+
+observed_pts = [r.meddra_pt for r in adr_summary.reactions]
+guidance_rows = get_pharmacist_guidance(search_term, observed_pts, is_topical=is_topical)
+guidance_df = pd.DataFrame(guidance_rows)
+
+st.dataframe(
+    guidance_df,
+    width="stretch",
+    hide_index=True,
+    column_config={
+        "Side Effect / Risk": st.column_config.TextColumn(width="medium"),
+        "Pharmacist Precaution & Counseling": st.column_config.TextColumn(width="large"),
+        "Preventive / Supportive OTC & Supplements": st.column_config.TextColumn(width="large"),
+        "Red Flag (Refer to Doctor)": st.column_config.TextColumn(width="medium"),
+    },
+)
+
+
+# ── SECTION 4: Shortages Table — Bulgaria & EU (Past 6 Months) ───────────────
+st.divider()
+six_mo_start = (date.today() - timedelta(days=183)).strftime("%b %Y")
+six_mo_end = date.today().strftime("%b %Y")
+st.markdown('<div class="section-tag">Section 4 • Supply Chain Monitoring (Past 6 Months)</div>', unsafe_allow_html=True)
+st.subheader(f"Medicine Shortages — Bulgaria & EU ({six_mo_start} – {six_mo_end})")
+st.caption(
+    "Checks live official **EMA EU shortages** (affecting EU Member States including Bulgaria) and any uploaded weekly "
+    "**Bulgarian BDA / SESPA (Art. 217в)** list. Table stays empty when no verified shortage records exist for the past 6 months. "
+    "Official Bulgaria portal: [sespa.mh.government.bg](https://sespa.mh.government.bg/) · [bda.bg/bg/sespa](https://www.bda.bg/bg/sespa)."
+)
+
+st.dataframe(shortages_df, width="stretch", hide_index=True)
+if shortages_df.empty:
+    st.caption(
+        f"No verified Bulgaria / EMA shortage records found for **{display_name}** in the past 6 months "
+        f"({six_mo_start} – {six_mo_end}). *(You can check 'Include historical EMA shortages' in the sidebar or upload a weekly BDA/SESPA CSV.)*"
     )
-    if note.strip():
-        draft = extract_icsr_draft(note, default_drug_inn=profile.drug_query)
-        if draft.pii_warnings:
-            for w in draft.pii_warnings:
-                st.error(f"🚨 Privacy check: {w}")
-        else:
-            st.success("✅ GDPR privacy check passed (no personal identifiers detected).")
-
-        st.write(
-            f"**Patient:** {draft.patient_age or 'Unknown'}, {draft.patient_sex}  •  "
-            f"**Reporter:** {draft.reporter_type}  •  "
-            f"**Serious:** {'Yes (' + ', '.join(draft.seriousness_criteria) + ')' if draft.is_serious else 'No'}"
-        )
-        if not draft.batch_lot_present:
-            st.warning("Missing **Batch / Lot Number** — required by EU GVP Module VI for biological medicines.")
-
-        if draft.extracted_reactions:
-            rx_df = pd.DataFrame(
-                [
-                    {"Phrase Found": r["matched_phrase"], "Suggested MedDRA Term": r["meddra_pt_candidate"], "Body System": r["meddra_soc"]}
-                    for r in draft.extracted_reactions
-                ]
-            )
-            st.dataframe(rx_df, width="stretch", hide_index=True)
-
-        st.download_button(
-            "⬇️ Download Draft Report (JSON)",
-            data=json.dumps(draft.e2b_r3_json, indent=2).encode("utf-8"),
-            file_name="adr_draft_report.json",
-            mime="application/json",
-        )
 
 
-# ── Pharmacist Limitations & Footer ──────────────────────────────────────────
+# ── Regulatory Limitations & Portfolio Footer ────────────────────────────────
 st.warning(
-    "**Pharmacovigilance Note:** Spontaneous reporting data (FDA FAERS) is hypothesis-generating and cannot prove causality "
-    "or true incidence rates due to underreporting, duplicates, media attention, and concomitant therapies (e.g., chemotherapy in oncology). "
-    "All signals require clinical review and cross-checking with EMA EudraVigilance."
+    "**Pharmacovigilance & Clinical Disclaimer:** Spontaneous ADR reports cannot prove causality or true incidence rates "
+    "(no denominator of total exposed patients; subject to underreporting and co-medication confounding). "
+    "Always cross-verify clinical counseling with the official EMA Summary of Product Characteristics (SmPC) and national BDA guidance."
 )
 
 st.markdown(
     """
     <div class="footer-bar">
-      <span><strong>BioVigilance</strong> • Built by Maria Grigorova (MPharm) • Live public openFDA FAERS data &amp; EU GVP/GDPR workflow rules.</span>
+      <span><strong>BioVigilance EU</strong> • Built by Maria Grigorova (MPharm) • EMA Open Data, MedDRA ICSRs &amp; Clinical Pharmacy Counseling.</span>
       <span><a href="https://github.com/mariagrva" target="_blank">GitHub Portfolio →</a></span>
     </div>
     """,
